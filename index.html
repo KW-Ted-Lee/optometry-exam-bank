@@ -17,6 +17,8 @@ window.CONFIG = {
   sourceUrl: 'https://www.moex.gov.tw/',
   homeUrl: '',              // 實驗室首頁網址（留空則不顯示）
   mockMinutes: 60,          // 模擬考時間（分鐘）
+  reviewDays: [1, 3, 7, 14, 30], // 間隔複習：連續答對後隔幾天再出現，全部答對即畢業
+  sprintReserveDays: 14,    // 考前衝刺：最後幾天留給模擬考與複習，不再排新題
   // 主題 → 實驗台對應頁面，鍵為「科目代碼:主題」（vo＝視覺光學、op＝視光學；留空則不顯示按鈕）
   topicLinks: {
     'vo:散光': '', 'vo:稜鏡': '', 'vo:薄透鏡成像': '',
@@ -206,11 +208,33 @@ body.open .panel{transform:none}
 .atable th{text-align:left;font-weight:500;color:var(--sub);padding:7px 10px;border-bottom:1px solid var(--line)}
 .atable td{padding:9px 10px;border-bottom:1px solid var(--line)}
 .atable a{color:var(--gold);font-weight:700;text-decoration:none}
+/* 第二階段 */
+.gtag{cursor:pointer}.gtag.on{background:var(--gold-soft);border-color:var(--gold);color:var(--gold);font-weight:700}
+.days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin-top:10px}
+.days div{background:var(--card2);border-radius:8px;padding:8px 4px;text-align:center;font-size:12px;color:var(--sub)}
+.days b{display:block;font-size:18px;color:var(--ink);font-variant-numeric:tabular-nums}
+.fgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;margin:10px 0 26px}
+.fcard{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px 18px;scroll-margin-top:90px}
+.fcard.hit{border-color:var(--gold)}
+.fcard h3{margin:0 0 6px;font-size:16px}
+.fcard .f{font-family:'JetBrains Mono','Noto Sans TC',monospace;font-size:14.5px;background:var(--card2);border-radius:8px;padding:8px 10px;margin:0 0 8px;line-height:1.7}
+.fcard p{margin:0 0 4px;font-size:13.5px;color:var(--sub)}
+.fcard .ex{color:var(--ink)}
+.fcard .links{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.fcard .links button{font-size:12px;border:1px solid var(--line2);border-radius:999px;padding:2px 10px;color:var(--sub)}
+.fcard .links button:hover{border-color:var(--gold);color:var(--gold)}
+.field{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:6px}
+input[type=date]{font:inherit;font-size:14px;background:var(--card2);color:var(--ink);border:1px solid var(--line2);border-radius:8px;padding:6px 10px;min-height:40px}
+.todo{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin:14px 0}
+.todo div{background:var(--card2);border-radius:10px;padding:12px 14px}
+.todo span{font-size:12.5px;color:var(--sub)}.todo b{display:block;font-size:24px;font-variant-numeric:tabular-nums}
 footer{border-top:1px solid var(--line);padding:22px 0 30px;font-size:12.5px;color:var(--sub);text-align:center;line-height:1.9}
 footer a{color:var(--sub)}
 @media (max-width:760px){
   h1.title{font-size:24px}
-  .nav{gap:0}
+  .nav{gap:0;overflow-x:auto;scrollbar-width:none}
+  .nav::-webkit-scrollbar{display:none}
+  .days b{font-size:15px}
   .nav a{padding:6px 6px;font-size:13px;white-space:nowrap}
   .kpis{grid-template-columns:1fr 1fr;gap:10px}
   .kpi{padding:12px 14px}.kpi b{font-size:24px}
@@ -234,8 +258,11 @@ footer a{color:var(--sub)}
   <nav class="nav">
     <a href="#list" data-nav="list">歷屆試卷</a>
     <a href="#topic" data-nav="topic">主題練習</a>
+    <a href="#review" data-nav="review">今日複習</a>
     <a href="#wrong" data-nav="wrong">錯題本</a>
     <a href="#analysis" data-nav="analysis">弱點分析</a>
+    <a href="#plan" data-nav="plan">考前衝刺</a>
+    <a href="#formula" data-nav="formula">公式</a>
   </nav>
   <button class="icon-btn" id="themeBtn" title="切換深淺色">◐</button>
 </div></header>
@@ -279,9 +306,26 @@ const isCorrect = (q, c) => q.acc.includes(c);
 /* 作答歷程：每題保留最近 20 次 [選項, 對錯 1/0, 時間戳] */
 const hist = store.get('hist', {});
 (function migrate(){ let n = 0; for(const id in answers){ const q = byId[id]; if(q && !hist[id]){ hist[id] = [[answers[id], isCorrect(q, answers[id]) ? 1 : 0, 0]]; n++; } } if(n) store.set('hist', hist); })();
-function logAttempt(q, c){ const h = hist[q.id] || (hist[q.id] = []); h.push([c, isCorrect(q, c) ? 1 : 0, Date.now()]); if(h.length > 20) h.splice(0, h.length - 20); store.set('hist', hist); }
+function logAttempt(q, c, g){ const h = hist[q.id] || (hist[q.id] = []); h.push([c, isCorrect(q, c) ? 1 : 0, Date.now(), g ? 1 : 0]); if(h.length > 20) h.splice(0, h.length - 20); store.set('hist', hist); }
+/* 間隔複習：srs[題號] = {b: 第幾階, d: 到期時間}；答錯或猜對回到第 0 階，到期後答對升一階，全部通過即畢業 */
+const DAY = 864e5, IV = C.reviewDays || [1, 3, 7, 14, 30];
+const dayStart = (t = Date.now()) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
+const srs = store.get('srs', null) || (() => { const o = {}; store.get('wrong', []).forEach(id => { if(byId[id]) o[id] = { b: 0, d: 0 }; }); return o; })();
+store.set('srs', srs);
+const isDue = id => srs[id] && srs[id].d <= Date.now();
+function srsUpdate(q, ok, g){
+  const it = srs[q.id];
+  if(!ok || g){ srs[q.id] = { b: 0, d: dayStart() + IV[0] * DAY, g: ok && g ? 1 : 0 }; }
+  else if(it && it.d <= Date.now()){
+    const b = it.b + 1;
+    if(b >= IV.length){ delete srs[q.id]; store.set('grad', store.get('grad', 0) + 1); }
+    else srs[q.id] = { b, d: dayStart() + IV[b] * DAY };
+  }
+  store.set('srs', srs);
+}
 function saveAnswer(q, c){
-  answers[q.id] = c; store.set('answers', answers); logAttempt(q, c);
+  const g = !!(ctx.guess && ctx.guess[q.id]);
+  answers[q.id] = c; store.set('answers', answers); logAttempt(q, c, g); srsUpdate(q, isCorrect(q, c), g);
   const w = new Set(store.get('wrong', []));
   isCorrect(q, c) ? w.delete(q.id) : w.add(q.id);
   store.set('wrong', [...w]);
@@ -314,7 +358,8 @@ function homePage(){
     <div class="badge">▣ 驗光師・驗光生國家考試</div>
     <h1 class="title">${C.siteTitle}</h1>
     <p class="en">Optometry Board Exam Bank</p>
-    <p class="lead">整理考選部公告的驗光人員國考官方試題，含標準答案與更正答案。每一題都可以線上作答，並打開詳解看考點與解題步驟。目前已上線 ${SUBJ.length} 科、${BANK.length} 題（含民國 106–109 年驗光人員特種考試）；標示「詳解製作中」的科目可以先作答對答案，詳解陸續補上。</p>
+    <p class="lead">整理考選部公告的驗光人員國考官方試題，含標準答案與更正答案。每一題都可以線上作答，並打開詳解看考點與解題步驟。目前已上線 ${SUBJ.length} 科、${BANK.length} 題（含民國 106–109 年驗光人員特種考試）。</p>
+    ${todayCallout()}
     ${groups.map(g => {
       const live = SUBJ.filter(x => x.exam === g), plan = PLANNED.filter(x => x[0] === g);
       if(!live.length && !plan.length) return '';
@@ -358,7 +403,7 @@ function subjPage(sk){
 }
 
 /* ---------- 題目卡片（共用）---------- */
-let ctx = { list: [], mode: 'practice', submitted: false, key: null, title: '', mock: {}, fresh: false, sess: {} };
+let ctx = { list: [], mode: 'practice', submitted: false, key: null, title: '', mock: {}, fresh: false, sess: {}, guess: {} };
 function cardHTML(q, i){
   const mock = ctx.mode === 'mock' && !ctx.submitted;
   const chosen = mock ? ctx.mock[q.id] : (ctx.fresh ? ctx.sess[q.id] : answers[q.id]);
@@ -378,7 +423,7 @@ function cardHTML(q, i){
       else if(mock && chosen === L) cls = 'sel';
       return `<button class="opt ${cls}" data-q="${q.id}" data-c="${L}" ${reveal?'disabled':''}><span class="l">(${L})</span><span class="t">${q.optFigs ? q.optFigs[k] : optBody(q, k)}</span></button>`;
     }).join('')}</div>
-    <div class="qfoot">${q.topic ? `<span class="tag">${q.topic}</span>` : ''}${q.note ? '<span class="tag warn">考選部更正</span>' : ''}</div>
+    <div class="qfoot"><button class="tag gtag ${ctx.guess[q.id] ? 'on' : ''}" data-guess="${q.id}" title="沒把握的題目答對了也會排進今日複習">${ctx.guess[q.id] ? '✓ 沒把握' : '沒把握'}</button>${q.topic ? `<span class="tag">${q.topic}</span>` : ''}${q.note ? '<span class="tag warn">考選部更正</span>' : ''}${isDue(q.id) ? '<span class="tag">今日待複習</span>' : ''}</div>
     <div class="qbtns">
       ${reveal ? `<button class="btn" data-redo="${q.id}">重新作答</button>` : `<button class="btn" data-link="${q.id}">複製題目連結</button>`}
       <button class="btn gold" data-expl="${q.id}" ${mock ? 'disabled title="模擬考交卷後才能看詳解"' : ''}>‹ 查看詳解</button></div>
@@ -392,6 +437,15 @@ function bindCards(root){
   });
   root.querySelectorAll('[data-expl]').forEach(b => b.onclick = () => { if(!b.disabled) openPanel(b.dataset.expl, true); });
   root.querySelectorAll('[data-redo]').forEach(b => b.onclick = () => { delete ctx.sess[b.dataset.redo]; delete answers[b.dataset.redo]; store.set('answers', answers); rerender(b.dataset.redo); updateStat(); });
+  root.querySelectorAll('[data-guess]').forEach(b => b.onclick = () => {
+    const id = b.dataset.guess, q = byId[id]; ctx.guess[id] = !ctx.guess[id];
+    const h = hist[id], last = h && h[h.length - 1], answered = ctx.mode === 'mock' && !ctx.submitted ? false : (ctx.fresh ? ctx.sess[id] : answers[id]);
+    if(answered && last && Date.now() - last[2] < 36e5){
+      last[3] = ctx.guess[id] ? 1 : 0; store.set('hist', hist);
+      if(last[1]){ if(ctx.guess[id]) srsUpdate(q, true, true); else if(srs[id] && srs[id].g){ delete srs[id]; store.set('srs', srs); } }
+    }
+    rerender(id); toast(ctx.guess[id] ? '已標為沒把握，答對也會排進複習' : '已取消沒把握');
+  });
   root.querySelectorAll('[data-mark]').forEach(b => b.onclick = () => {
     const id = b.dataset.mark; marks.has(id) ? marks.delete(id) : marks.add(id); store.set('marks', [...marks]);
     rerender(id); toast(marks.has(id) ? '已加入收藏' : '已取消收藏');
@@ -413,7 +467,7 @@ function rerender(id){
 let timerId = null;
 function examPage(opts){
   clearInterval(timerId);
-  ctx = { list: opts.list, mode: 'practice', submitted: false, key: opts.key || null, title: opts.title, mock: {}, left: C.mockMinutes*60, fresh: !!opts.fresh, sess: {} };
+  ctx = { list: opts.list, mode: 'practice', submitted: false, key: opts.key || null, title: opts.title, mock: {}, left: C.mockMinutes*60, fresh: !!opts.fresh, sess: {}, guess: {} };
   const p = opts.key && paperOf[opts.key];
   $('#view').innerHTML = `
     <div class="ehead">
@@ -496,6 +550,7 @@ function openPanel(id, fromClick){
   $('#pTitle').textContent = `${paperLabel(q.y)}・第 ${q.n} 題・詳解`;
   const accText = q.acc.length === 4 ? '本題一律給分' : q.acc.length > 1 ? `${q.acc.join('、')} 皆給分` : q.ans;
   const link = q.topic && C.topicLinks[q.s + ':' + q.topic];
+  const fs = q.topic ? FORMULAS.filter(f => f.l.includes(q.s + ':' + q.topic)) : [];
   const secs = !q.expl ? '' : q.expl.split('<br>').map(seg => {
     const m = seg.match(/^【(.+?)】(.*)$/);
     return m ? `<div class="sec"><h4>${SEC[m[1]] || m[1]}</h4><p>${m[2]}</p></div>` : `<div class="sec"><p>${seg}</p></div>`;
@@ -507,6 +562,7 @@ function openPanel(id, fromClick){
       ${mine ? `<span class="count" style="margin-left:auto">你的作答：${mine}　${isCorrect(q, mine) ? '✓' : '✗'}</span>` : ''}</div>
     ${q.note ? `<p class="offnote">考選部更正：${esc(q.note)}</p>` : ''}
     ${secs || '<p class="count">本題詳解製作中，先以上方標準答案對答案。</p>'}
+    ${fs.length ? `<div class="sec"><h4>相關公式</h4><div class="btns">${fs.slice(0, 4).map(f => `<a class="btn" href="#formula-${f.id}">${f.n}</a>`).join('')}</div></div>` : ''}
     ${link ? `<div class="sec"><a class="btn gold" href="${link}" target="_blank">到實驗台操作：${q.topic} ↗</a></div>` : ''}`;
   $('#pBody').scrollTop = 0;
   const i = ctx.list.findIndex(x => x.id === id);
@@ -661,6 +717,171 @@ function analysisPage(sk){
   };
 }
 
+/* ---------- 公式速查卡資料（l：對應主題，格式「科目代碼:主題」）---------- */
+const FORMULAS = [
+ {g:'光學基礎', id:'verg', n:'聚散度', f:'L = n / l', v:'l：物距（公尺，光行進方向為正）；n：介質折射率', ex:'物在眼前 25 cm：L = 1 / (−0.25) = −4.00 D', l:['vo:聚散度與折射面','gob:光學基礎']},
+ {g:'光學基礎', id:'thin', n:'薄透鏡成像', f:'L′ = L + F', v:'L：入射聚散度；F：透鏡屈光力；L′：出射聚散度', ex:'L = −4、F = +10 → L′ = +6 → 像距 1/6 m ≈ 16.7 cm', l:['vo:薄透鏡成像','gob:球面鏡片']},
+ {g:'光學基礎', id:'surf', n:'折射面屈光力', f:'F = (n′ − n) / r　；薄透鏡 F = (n − 1)(1/r₁ − 1/r₂)', v:'r：曲率半徑（公尺）', ex:'n = 1.5 的凸面 r = +0.10 m：F = 0.5 / 0.1 = +5.00 D', l:['vo:聚散度與折射面','gob:球面鏡片']},
+ {g:'光學基礎', id:'bvp', n:'後頂點屈光力', f:'Fv′ = F₁ / (1 − (t/n)F₁) + F₂', v:'t：中心厚度（公尺）；F₁、F₂：前後表面屈光力', ex:'F₁ = +10、F₂ = −5、t = 4 mm、n = 1.523 → +10.27 − 5 = +5.27 D', l:['vo:厚透鏡與系統','gob:厚鏡片與頂點距離']},
+ {g:'光學基礎', id:'vertex', n:'頂點距離換算', f:'Fc = F / (1 − dF)', v:'d：鏡片往眼睛移動的距離（公尺，靠近為正）', ex:'眼鏡 −8.00 D、頂點距離 12 mm 換成隱形眼鏡：−8 / 1.096 ≈ −7.30 D', l:['vo:頂點距離','op:頂點距離','gob:厚鏡片與頂點距離','cl:鏡片光學換算','clb:鏡片光學換算']},
+ {g:'光學基礎', id:'malus', n:'Malus 定律（偏光）', f:'I = I₀ cos²θ', v:'θ：偏振方向與偏光片穿透軸夾角', ex:'偏光鏡傾斜 45°：cos²45° = 50%', l:['vo:光的性質','gob:鏡片材質與鍍膜','cl:眼鏡鏡片材質']},
+
+ {g:'稜鏡與散光', id:'prentice', n:'Prentice 法則', f:'P = c × F', v:'c：視線偏離光心的距離（公分）；F：該方向子午線的度數', ex:'−5.00 D、光心偏 4 mm：0.4 × 5 = 2Δ。正鏡基底朝光心，負鏡基底背離光心', l:['vo:稜鏡','gob:稜鏡與移心','op:稜鏡與眼鏡','rfb:處方與稜鏡','cl:鏡框與配鏡測量']},
+ {g:'稜鏡與散光', id:'prism', n:'稜鏡度與偏向角', f:'P = 100 tan δ　；薄稜鏡 δ = (n − 1)A', v:'δ：偏向角；A：頂角', ex:'偏向 6°：100 × tan6° ≈ 10.5Δ；像往頂點方向移動', l:['vo:稜鏡','gob:稜鏡與移心']},
+ {g:'稜鏡與散光', id:'oblique', n:'斜向子午線度數', f:'F_θ = S + C · sin²θ', v:'θ：該子午線與柱軸的夾角', ex:'+3.00 −1.50 × 030 在 180 子午線（θ = 30°）：+3 − 0.375 = +2.625 D', l:['vo:散光','gob:柱面與散光鏡片']},
+ {g:'稜鏡與散光', id:'se', n:'等效球面', f:'SE = S + C / 2', v:'S：球面；C：柱面', ex:'−2.00 −1.00 × 180：SE = −2.50 D', l:['vo:散光','rfb:屈光不正','cl:軟式鏡片驗配','clb:軟式鏡片驗配']},
+ {g:'稜鏡與散光', id:'vimb', n:'垂直不平衡', f:'各眼稜鏡 = 閱讀點到光心距離（cm）× 垂直子午線度數；兩眼相減', v:'軸 180 時垂直子午線 = S + C；軸 90 時 = S', ex:'OD −5.00、OS +0.50，光心下 7 mm：3.5Δ BD 與 0.35Δ BU → 不平衡 3.85Δ', l:['gob:多焦點鏡片','cl:多焦點鏡片']},
+
+ {g:'配鏡測量', id:'dec', n:'移心量', f:'每眼移心 = (A + DBL − PD) / 2', v:'A：鏡框水平尺寸；DBL：鼻橋寬', ex:'52□18、PD 64：(52 + 18 − 64) / 2 = 3 mm 向內', l:['gob:鏡框與配鏡測量','cl:鏡框與配鏡測量']},
+ {g:'配鏡測量', id:'mbs', n:'最小鏡胚直徑', f:'MBS = ED + 2 × 移心量 + 2 mm', v:'ED：有效直徑', ex:'ED 57、移心 3 mm：57 + 6 + 2 = 65 mm', l:['gob:鏡框與配鏡測量','cl:鏡框與配鏡測量']},
+ {g:'配鏡測量', id:'tilt', n:'前傾角與光心高度', f:'前傾每 2°，光心下移 1 mm', v:'使視軸在前傾時仍通過光心', ex:'前傾 8°：光心下移 4 mm', l:['gob:鏡框與配鏡測量','cl:鏡框與配鏡測量']},
+ {g:'配鏡測量', id:'jump', n:'雙光跳像量', f:'跳像 = 子片頂到子片光心距離（cm）× ADD', v:'圓形子片光心在中心；平頂子片約在頂下 3–5 mm', ex:'22 mm 圓形子片、ADD +2.00：1.1 × 2 = 2.2Δ BD', l:['gob:多焦點鏡片','cl:多焦點鏡片']},
+ {g:'配鏡測量', id:'vogel', n:'Vogel 基弧', f:'正鏡：基弧 ≈ SE + 6　；負鏡：基弧 ≈ SE / 2 + 6', v:'SE：等效球面', ex:'−3.25 −1.50：SE = −4.00 → 基弧 ≈ −2 + 6 = +4.00 D', l:['gob:像差與鏡片設計','cl:眼鏡鏡片材質']},
+
+ {g:'鏡片材質', id:'abbe', n:'阿貝數與色散', f:'V = (n_d − 1) / (n_F − n_C)　；色散係數 ω = 1 / V', v:'n_F、n_d、n_C：藍、黃、紅光折射率', ex:'n_F 1.530、n_d 1.522、n_C 1.521：ω ≈ 0.017', l:['gob:鏡片材質與鍍膜','cl:眼鏡鏡片材質']},
+ {g:'鏡片材質', id:'refl', n:'表面反射率', f:'R = ((n − 1) / (n + 1))²　；兩面穿透 ≈ (1 − R)²', v:'n：鏡片折射率', ex:'n = 1.61：R ≈ 5.46%，穿透 ≈ 89.3%', l:['gob:鏡片材質與鍍膜','cl:眼鏡鏡片材質']},
+ {g:'鏡片材質', id:'arc', n:'抗反射膜', f:'膜厚 t = λ / (4n)　；理想膜折射率 ≈ √n_鏡片', v:'λ：設計波長；n：膜的折射率', ex:'MgF₂（n = 1.38）、500 nm：t ≈ 90 nm', l:['gob:鏡片材質與鍍膜','cl:眼鏡鏡片材質']},
+
+ {g:'隱形眼鏡', id:'kconv', n:'曲率半徑與屈光度', f:'F = 337.5 / r（mm）', v:'角膜附近 0.1 mm ≈ 0.50 D', ex:'7.80 mm ≈ 43.25 D；7.95 mm ≈ 42.50 D', l:['cl:硬式鏡片驗配','clb:硬式鏡片驗配']},
+ {g:'隱形眼鏡', id:'tear', n:'淚液鏡', f:'淚液鏡 = 基弧（D）− 平 K（D）　；CL 度數 = 角膜面處方 − 淚液鏡', v:'陡加負、平加正（SAM–FAP）', ex:'處方 −4.00、K 43.25、基弧 42.50：淚液鏡 −0.75 → CL −3.25 D', l:['cl:硬式鏡片驗配','clb:硬式鏡片驗配','cl:鏡片光學換算','clb:鏡片光學換算']},
+ {g:'隱形眼鏡', id:'dkt', n:'傳氧率', f:'Dk/t（t 以公分計），常以 ×10⁻⁹ 表示', v:'Dk：材質透氧係數；t：中心厚度', ex:'Dk 40、t 0.2 mm：40 / 0.02 = 2000 × 10⁻¹¹ = 20 × 10⁻⁹', l:['cl:隱形眼鏡材質','clb:隱形眼鏡材質']},
+ {g:'隱形眼鏡', id:'lars', n:'LARS 旋轉補償', f:'標記往左轉加軸、往右轉減軸（Left Add, Right Subtract）', v:'以檢查者觀察方向判斷；題目若以配戴者視角描述，方向相反', ex:'軸 135、標記向左轉 15°：訂 150', l:['cl:散光與特殊鏡片','clb:散光與特殊鏡片']},
+ {g:'隱形眼鏡', id:'diam', n:'鏡片直徑', f:'軟鏡 ≈ HVID + 2 mm　；RGP ≈ HVID − 2～2.5 mm', v:'HVID：水平可見虹膜直徑', ex:'HVID 12 mm：RGP 約 9.5～9.7 mm', l:['cl:軟式鏡片驗配','clb:軟式鏡片驗配','cl:硬式鏡片驗配','clb:硬式鏡片驗配']},
+
+ {g:'調節與雙眼視覺', id:'hof', n:'Hofstetter 調節幅度（最小值）', f:'Amp = 15 − 0.25 × 年齡', v:'臨床以最小值判斷是否不足', ex:'40 歲：15 − 10 = 5.00 D', l:['vo:調節老花景深','op:調節功能','rfb:調節與老花']},
+ {g:'調節與雙眼視覺', id:'accd', n:'調節需求', f:'需求 = 1 / 工作距離（公尺）', v:'未矯正遠視需另加上遠視量', ex:'40 cm：1 / 0.4 = 2.50 D', l:['vo:調節老花景深','op:調節功能','rfb:調節與老花']},
+ {g:'調節與雙眼視覺', id:'add', n:'近用加入度精修', f:'ADD = 試驗性 ADD + (NRA + PRA) / 2', v:'NRA 為正值、PRA 為負值代入', ex:'試驗性 +1.50、NRA +0.75、PRA −1.25：+1.50 − 0.25 = +1.25', l:['op:調節功能','rfb:調節與老花']},
+ {g:'調節與雙眼視覺', id:'aca', n:'AC/A 比值', f:'計算型 = PD（cm）+ (近眼位 − 遠眼位) / 調節需求　；梯度型 = 眼位變化 / 鏡片度數變化', v:'內斜位為正、外斜位為負', ex:'PD 6.4 cm、遠 0、近 4 exo、40 cm：6.4 + (−4 − 0) / 2.5 = 4.8', l:['op:聚散與眼位','rfb:雙眼視覺與眼位']},
+ {g:'調節與雙眼視覺', id:'sheard', n:'Sheard 準則', f:'補償融像 ≥ 2 × 斜位　；需要稜鏡 P = (2/3)斜位 − (1/3)補償融像', v:'外斜看 BO（正融像），內斜看 BI（負融像）', ex:'近 9 exo、BO 破裂前模糊點 12：6 − 4 = 2Δ BI', l:['op:聚散與眼位','rfb:雙眼視覺與眼位']},
+ {g:'調節與雙眼視覺', id:'percival', n:'Percival 準則', f:'P = (G − 2L) / 3', v:'G：融像範圍較大的一側；L：較小的一側', ex:'BI 21、BO 9：(21 − 18) / 3 = 1Δ BI', l:['op:聚散與眼位','rfb:雙眼視覺與眼位']},
+
+ {g:'放大率與低視力', id:'sm', n:'眼鏡放大率', f:'SM = 1 / (1 − (t/n)F₁) × 1 / (1 − hF)', v:'前項為形狀因子、後項為度數因子；h：鏡片到入射瞳距離', ex:'正鏡加大前弧、加厚或拉遠都會增加放大率', l:['vo:眼鏡放大率','op:眼鏡放大率','gob:放大率與視野']},
+ {g:'放大率與低視力', id:'knapp', n:'Knapp 定律', f:'軸性屈光不正：矯正鏡片放在眼的前焦點，視網膜像與正視眼相同', v:'眼前焦點約在角膜前 15.7 mm', ex:'屈光性不等視則以隱形眼鏡矯正較能減少不等像', l:['vo:眼鏡放大率','gob:放大率與視野']},
+ {g:'放大率與低視力', id:'mag', n:'放大鏡等效放大率', f:'M = F / 4', v:'以 25 cm 明視距離為基準', ex:'+20.00 D 放大鏡：5×', l:['lv:放大原理','lv:光學輔具']},
+ {g:'放大率與低視力', id:'kest', n:'Kestenbaum 法則', f:'預估加入度 = 遠視力分數的倒數', v:'讀 1M 字體的起始度數', ex:'遠視力 6/60：60 / 6 = +10.00 D', l:['lv:光學輔具','lv:放大原理']},
+ {g:'放大率與低視力', id:'tele', n:'望遠鏡放大率', f:'M = −F_目鏡 / F_物鏡', v:'克卜勒式為倒像，需加稜鏡正像；伽利略式為正像', ex:'物鏡 +10、目鏡 +40：M = −4（4×，負號表倒像）', l:['lv:光學輔具','vo:光學儀器']},
+ {g:'放大率與低視力', id:'logmar', n:'logMAR', f:'logMAR = log₁₀(MAR)　；每行 0.1、每字 0.02', v:'MAR：最小解像角（分）', ex:'6/12：MAR 2 → logMAR 0.30', l:['op:視力與視標','rfb:視力與視標','lv:視力評估','vo:像差視力']}
+];
+
+const fmtDay = t => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()}`; };
+const dueList = sk => BANK.filter(q => (!sk || q.s === sk) && isDue(q.id));
+const todayDone = () => { const t0 = dayStart(); let n = 0; for(const id in hist) hist[id].forEach(a => { if(a[2] >= t0) n++; }); return n; };
+function todayCallout(){
+  const due = dueList().length, plan = store.get('plan', null);
+  const left = plan && plan.date ? Math.ceil((new Date(plan.date + 'T00:00:00') - dayStart()) / DAY) : null;
+  if(!due && left === null) return `<div class="callout"><div class="ic">◎</div><div class="grow"><b>還沒有學習計畫</b><span>設定考試日期，系統每天幫你配好新題與複習題。</span></div><a class="btn gold" href="#plan">設定考前衝刺 →</a></div>`;
+  return `<div class="callout"><div class="ic">◎</div><div class="grow"><b>今天要複習 ${due} 題${left !== null ? `・距離國考 ${Math.max(left, 0)} 天` : ''}</b><span>今天已作答 ${todayDone()} 題；答錯和沒把握的題目會依 ${IV.join('、')} 天的間隔回來。</span></div>
+    <div class="btns">${due ? '<a class="btn gold" href="#review">開始複習 →</a>' : ''}<a class="btn${due ? '' : ' gold'}" href="#plan">${left !== null ? '今日任務' : '設定考前衝刺'}</a></div></div>`;
+}
+
+/* ---------- 今日複習（間隔重複）---------- */
+function reviewPage(sk){
+  sk = subjOf[sk] ? sk : null;
+  const all = Object.keys(srs).filter(id => byId[id]);
+  const due = dueList(sk);
+  const t0 = dayStart();
+  const next = [...Array(7)].map((_, i) => { const a = t0 + (i + 1) * DAY; return { t: a, n: all.filter(id => (!sk || byId[id].s === sk) && srs[id].d >= a && srs[id].d < a + DAY).length }; });
+  const bySubj = SUBJ.map(x => ({ x, n: dueList(x.key).length })).filter(r => r.n);
+  const stage = [0, 1, 2, 3, 4].map(b => all.filter(id => (!sk || byId[id].s === sk) && srs[id].b === b).length);
+  $('#view').innerHTML = `
+    <div class="crumb"><a href="#list">首頁</a> › 今日複習</div>
+    <h1 class="title">今日複習</h1>
+    <p class="lead">答錯的題目、以及標了「沒把握」但答對的題目，會依 ${IV.join('、')} 天的間隔重新出現；到期時答對就往下一階，全部通過即從複習清單畢業，答錯則從頭開始。</p>
+    <div class="pick" style="margin:6px 0 4px"><button class="${!sk?'on':''}" onclick="location.hash='#review'">全部科目</button>${SUBJ.map(x => `<button class="${x.key===sk?'on':''}" onclick="location.hash='#review-${x.key}'">${x.name}</button>`).join('')}</div>
+    <div class="kpis">
+      <div class="kpi"><span>今天到期</span><b class="c${due.length ? 0 : 2}">${due.length}<small> 題</small></b></div>
+      <div class="kpi"><span>複習清單</span><b>${stage.reduce((a, b) => a + b, 0)}<small> 題</small></b></div>
+      <div class="kpi"><span>已畢業</span><b class="c2">${store.get('grad', 0)}<small> 題</small></b></div>
+      <div class="kpi"><span>今天已作答</span><b>${todayDone()}<small> 題</small></b></div>
+    </div>
+    <div class="weak"><div class="grow"><div class="k">${due.length ? '今天的複習' : '今天沒有到期的題目'}</div>
+      <div class="w">${due.length ? (sk ? subjOf[sk].name : bySubj.map(r => `${r.x.name} ${r.n}`).join('・')) : '可以去做新題，或挑一份考卷模擬考'}</div>
+      <div class="h">${due.length > 40 ? '題目較多，建議分兩三次做完；每次最多出 40 題。' : '每題作答後會自動排好下次出現的日期。'}</div></div>
+      <div class="btns">${due.length ? '<button class="btn gold" id="goReview">開始複習 →</button>' : `<a class="btn gold" href="#topic${sk ? '-' + sk : ''}">去練新題 →</a>`}</div></div>
+    <div class="acols"><div class="main abox"><div class="hd"><h3>未來七天</h3><span class="count">每天會到期的題數</span></div>
+      <div class="days">${next.map(d => `<div><b>${d.n}</b>${fmtDay(d.t)}</div>`).join('')}</div></div>
+    <div class="side"><div class="abox"><h3>複習階段</h3>${stage.map((n, b) => `<div class="tbar" style="grid-template-columns:118px minmax(0,1fr) 40px"><span style="white-space:nowrap">第 ${b + 1} 階・${IV[b]} 天</span><div class="tk"><i class="lv${b < 2 ? 0 : b < 4 ? 1 : 2}" style="width:${stage.some(Boolean) ? Math.round(n / Math.max(...stage) * 100) : 0}%"></i></div><span class="v">${n}</span></div>`).join('')}</div></div></div>`;
+  const g = $('#goReview');
+  if(g) g.onclick = () => {
+    const list = due.slice().sort((a, b) => srs[a.id].b - srs[b.id].b || srs[a.id].d - srs[b.id].d).slice(0, 40);
+    examPage({ list, fresh: true, title: `今日複習${sk ? '・' + subjOf[sk].name : ''}（${list.length}／${due.length} 題）`, backHref: sk ? '#review-' + sk : '#review' });
+    window.scrollTo(0, 0);
+  };
+}
+
+/* ---------- 考前衝刺 ---------- */
+function planPage(){
+  const plan = store.get('plan', { date: '', subs: SUBJ.filter(x => x.exam === subjOf[curSubj()].exam).map(x => x.key) });
+  const subs = new Set(plan.subs);
+  const save = () => { plan.subs = [...subs]; store.set('plan', plan); };
+  const t0 = dayStart();
+  const left = plan.date ? Math.ceil((new Date(plan.date + 'T00:00:00') - t0) / DAY) : null;
+  const pool = BANK.filter(q => subs.has(q.s));
+  const fresh = pool.filter(q => !hist[q.id]);
+  const due = pool.filter(q => isDue(q.id));
+  const study = left === null ? null : Math.max(left - (C.sprintReserveDays || 14), 0);
+  const perDay = left === null ? 0 : study > 0 ? Math.min(Math.max(Math.ceil(fresh.length / study), 10), 120) : 0;
+  const doneToday = Object.keys(hist).filter(id => subs.has((byId[id] || {}).s) && hist[id].some(a => a[2] >= t0)).length;
+  const weakQs = [...subs].flatMap(sk => { const w = new Set(weakTopics(sk).filter(t => t.n >= 5 && t.pct < 80).slice(0, 2).map(t => t.name)); return BANK.filter(q => q.s === sk && w.has(q.topic) && !isDue(q.id)); });
+  const mocks = left !== null && left <= (C.sprintReserveDays || 14) ? PAPERS.filter(p => subs.has(p.s) && p.kind !== 'sp' && BANK.filter(q => q.y === p.key).some(q => !hist[q.id])).slice(0, 6) : [];
+  $('#view').innerHTML = `
+    <div class="crumb"><a href="#list">首頁</a> › 考前衝刺</div>
+    <h1 class="title">考前衝刺</h1>
+    <p class="lead">設定考試日期與要準備的科目，系統依剩下的天數平均分配沒做過的題目；最後 ${C.sprintReserveDays || 14} 天不再排新題，改做整卷模擬考與複習。</p>
+    <div class="panel-box">
+      <div class="label" style="margin-top:0">考試日期</div>
+      <div class="field"><input type="date" id="pDate" value="${plan.date || ''}" aria-label="考試日期"><span class="count">${left === null ? '請先設定日期' : left > 0 ? `距離考試還有 ${left} 天` : left === 0 ? '就是今天，加油！' : '考試日期已過，可以重新設定'}</span></div>
+      <div class="label">要準備的科目</div>
+      <div class="pick" id="pSubs">${SUBJ.map(x => `<button data-s="${x.key}" class="${subs.has(x.key)?'on':''}">${x.name}<small>${x.exam}</small></button>`).join('')}</div>
+    </div>
+    ${left !== null && left >= 0 && subs.size ? `
+    <div class="todo">
+      <div><span>今天到期複習</span><b class="c${due.length ? 0 : 2}">${due.length}</b></div>
+      <div><span>今天的新題</span><b>${Math.min(perDay, fresh.length)}</b></div>
+      <div><span>弱點加強</span><b>${Math.min(weakQs.length, 10)}</b></div>
+      <div><span>今天已作答</span><b class="c2">${doneToday}</b></div>
+      <div><span>還沒做過</span><b>${fresh.length}<small class="count"> / ${pool.length}</small></b></div>
+    </div>
+    <div class="weak"><div class="grow"><div class="k">今日任務</div>
+      <div class="w">${perDay ? `複習 ${Math.min(due.length, 40)} 題＋新題 ${Math.min(perDay, fresh.length)} 題＋弱點 ${Math.min(weakQs.length, 10)} 題` : `衝刺期：複習 ${Math.min(due.length, 40)} 題＋弱點 ${Math.min(weakQs.length, 10)} 題，再做一份模擬考`}</div>
+      <div class="h">${perDay ? `照這個進度，${study} 天內可以把剩下 ${fresh.length} 題做完一輪。` : '新題已停止排入，把時間留給模擬考與錯題。'}</div></div>
+      <div class="btns"><button class="btn gold" id="goToday">開始今日任務 →</button></div></div>
+    ${mocks.length ? `<div class="abox"><div class="hd"><h3>建議的模擬考</h3><span class="count">還沒做完的正式考試試卷</span></div>
+      <div class="btns">${mocks.map(p => `<a class="btn" href="#exam-${p.key}">${subjOf[p.s].name}・${shortTitle(p.key)}</a>`).join('')}</div>
+      <p class="count" style="margin:10px 0 0">進入試卷後打開「模擬考」開關，限時 ${C.mockMinutes} 分鐘作答。</p></div>` : ''}` : ''}`;
+  $('#pDate').onchange = e => { plan.date = e.target.value; save(); planPage(); };
+  $$('#pSubs button').forEach(b => b.onclick = () => { const k = b.dataset.s; subs.has(k) ? subs.delete(k) : subs.add(k); save(); planPage(); });
+  const g = $('#goToday');
+  if(g) g.onclick = () => {
+    const seen = new Set();
+    const take = (arr, n) => arr.filter(q => !seen.has(q.id) && seen.add(q.id)).slice(0, n);
+    const r = take(due.slice().sort((a, b) => srs[a.id].b - srs[b.id].b), 40);
+    const n = take(shuffle(fresh), Math.min(perDay, fresh.length));
+    const w = take(shuffle(weakQs), 10);
+    const list = [...r, ...n, ...w];
+    if(!list.length){ toast('今天沒有要做的題目，去做一份模擬考吧'); return; }
+    examPage({ list, fresh: true, title: `今日任務 ${fmtDay(Date.now())}（複習 ${r.length}・新題 ${n.length}・弱點 ${w.length}）`, backHref: '#plan' });
+    window.scrollTo(0, 0);
+  };
+}
+
+/* ---------- 公式速查 ---------- */
+function formulaPage(fid){
+  const groups = [...new Set(FORMULAS.map(f => f.g))];
+  const tl = l => { const [s, t] = l.split(':'); return subjOf[s] ? `<button data-pt="${l}">${subjOf[s].name}・${t}</button>` : ''; };
+  $('#view').innerHTML = `
+    <div class="crumb"><a href="#list">首頁</a> › 公式速查</div>
+    <h1 class="title">公式速查</h1>
+    <p class="lead">國考計算題常用的公式，依主題整理；每張卡片下方可以直接跳到相關主題練習。詳解裡出現的主題也會連到這裡。</p>
+    <div class="pick" style="margin-bottom:8px">${groups.map(g => `<button data-g="${g}">${g}</button>`).join('')}</div>
+    ${groups.map(g => `<div class="sec-head" style="margin-top:22px" id="fg-${groups.indexOf(g)}"><h2>${g}</h2><span class="count">${FORMULAS.filter(f => f.g === g).length} 則</span></div>
+      <div class="fgrid">${FORMULAS.filter(f => f.g === g).map(f => `<article class="fcard ${f.id === fid ? 'hit' : ''}" id="formula-card-${f.id}"><h3>${f.n}</h3><div class="f">${f.f}</div><p>${f.v}</p><p class="ex">例：${f.ex}</p><div class="links">${f.l.map(tl).join('')}</div></article>`).join('')}</div>`).join('')}`;
+  $$('[data-g]').forEach(b => b.onclick = () => document.getElementById('fg-' + groups.indexOf(b.dataset.g)).scrollIntoView({ behavior: 'smooth' }));
+  $$('[data-pt]').forEach(b => b.onclick = () => { const [s, t] = b.dataset.pt.split(':'); pickState = { s, topics: new Set([t]), years: new Set() }; location.hash = '#topic-' + s; });
+  const el = fid && document.getElementById('formula-card-' + fid);
+  if(el) setTimeout(() => el.scrollIntoView({ block: 'center' }), 30); else window.scrollTo(0, 0);
+}
+
 /* ---------- 路由（#list、#topic、#wrong、#wrong-mark、#exam-115、#exam-115-12）---------- */
 function parseHash(){
   const h = location.hash.replace(/^#/, '');
@@ -670,6 +891,9 @@ function parseHash(){
   m = h.match(/^topic(?:-([a-z]+))?$/); if(m) return { page: 'topic', s: m[1] };
   if(h === 'wrong' || h === 'wrong-mark') return { page: 'wrong' };
   m = h.match(/^analysis(?:-([a-z]+))?$/); if(m) return { page: 'analysis', s: m[1] };
+  m = h.match(/^review(?:-([a-z]+))?$/); if(m) return { page: 'review', s: m[1] };
+  if(h === 'plan') return { page: 'plan' };
+  m = h.match(/^formula(?:-([a-z]+))?$/); if(m) return { page: 'formula', f: m[1] };
   return { page: 'list' };
 }
 function route(){
@@ -685,6 +909,9 @@ function route(){
   else if(r.page === 'topic'){ topicPage(r.s); window.scrollTo(0,0); }
   else if(r.page === 'wrong'){ wrongPage(); window.scrollTo(0,0); }
   else if(r.page === 'analysis'){ analysisPage(r.s); window.scrollTo(0,0); }
+  else if(r.page === 'review'){ reviewPage(r.s); window.scrollTo(0,0); }
+  else if(r.page === 'plan'){ planPage(); window.scrollTo(0,0); }
+  else if(r.page === 'formula'){ formulaPage(r.f); }
   else { homePage(); window.scrollTo(0,0); }
 }
 window.addEventListener('hashchange', () => {
