@@ -27,6 +27,7 @@ window.CONFIG = {
 };
 </script>
 <script src="data.js"></script>
+<script src="derived.js"></script>
 <style>
 :root{--r:12px}
 /* 配色依「無邊界智慧教學實驗室」首頁：淺色＝米白＋藍綠，深色＝炭黑＋琥珀 */
@@ -262,6 +263,7 @@ footer a{color:var(--sub)}
     <a href="#wrong" data-nav="wrong">錯題本</a>
     <a href="#analysis" data-nav="analysis">弱點分析</a>
     <a href="#plan" data-nav="plan">考前衝刺</a>
+    <a href="#drill" data-nav="drill">衍生題</a>
     <a href="#formula" data-nav="formula">公式</a>
   </nav>
   <button class="icon-btn" id="themeBtn" title="切換深淺色">◐</button>
@@ -324,6 +326,8 @@ function srsUpdate(q, ok, g){
   store.set('srs', srs);
 }
 function saveAnswer(q, c){
+  if(q.dv){ const st = store.get('dvStats', {}); const r = st[q.s] || (st[q.s] = { n: 0, ok: 0 }); r.n++; r.ok += isCorrect(q, c) ? 1 : 0; store.set('dvStats', st); return; }
+  if(q.gen){ const st = store.get('genStats', {}); const r = st[q.gen] || (st[q.gen] = { n: 0, ok: 0 }); r.n++; r.ok += isCorrect(q, c) ? 1 : 0; store.set('genStats', st); return; }
   const g = !!(ctx.guess && ctx.guess[q.id]);
   answers[q.id] = c; store.set('answers', answers); logAttempt(q, c, g); srsUpdate(q, isCorrect(q, c), g);
   const w = new Set(store.get('wrong', []));
@@ -412,8 +416,8 @@ function cardHTML(q, i){
   const prevGroup = i > 0 && ctx.list[i-1].group === q.group;
   return `<article class="qcard" id="q-${q.id}">
     <div class="qtop"><div class="qno">${ctx.key ? '' : `<span class="chip">${paperLabel(q.y)}</span> `}題號 <b>${q.n}</b></div>${state}
-      <button class="mini ${marks.has(q.id)?'on':''}" data-mark="${q.id}" title="收藏">${marks.has(q.id)?'★':'☆'}</button>
-      <button class="mini" data-link="${q.id}" title="複製題目連結">⧉</button></div>
+      ${q.gen || q.dv ? '<span class="chip g">衍生題</span>' : `<button class="mini ${marks.has(q.id)?'on':''}" data-mark="${q.id}" title="收藏">${marks.has(q.id)?'★':'☆'}</button>
+      <button class="mini" data-link="${q.id}" title="複製題目連結">⧉</button>`}</div>
     ${q.group && !prevGroup ? `<div class="group">${esc(q.group)}</div>` : (q.group ? `<div class="group">（題組）承上題</div>` : '')}
     <p class="stem">${esc(q.stem)}</p>
     ${q.fig ? `<div class="fig">${q.fig}</div>` : ''}${figImgs(q)}
@@ -423,9 +427,9 @@ function cardHTML(q, i){
       else if(mock && chosen === L) cls = 'sel';
       return `<button class="opt ${cls}" data-q="${q.id}" data-c="${L}" ${reveal?'disabled':''}><span class="l">(${L})</span><span class="t">${q.optFigs ? q.optFigs[k] : optBody(q, k)}</span></button>`;
     }).join('')}</div>
-    <div class="qfoot"><button class="tag gtag ${ctx.guess[q.id] ? 'on' : ''}" data-guess="${q.id}" title="沒把握的題目答對了也會排進今日複習">${ctx.guess[q.id] ? '✓ 沒把握' : '沒把握'}</button>${q.topic ? `<span class="tag">${q.topic}</span>` : ''}${q.note ? '<span class="tag warn">考選部更正</span>' : ''}${isDue(q.id) ? '<span class="tag">今日待複習</span>' : ''}</div>
+    <div class="qfoot">${q.gen || q.dv ? '' : `<button class="tag gtag ${ctx.guess[q.id] ? 'on' : ''}" data-guess="${q.id}" title="沒把握的題目答對了也會排進今日複習">${ctx.guess[q.id] ? '✓ 沒把握' : '沒把握'}</button>`}${!q.gen && q.k === 'c' && drillFor(q) ? `<a class="tag gtag" href="#drill-${drillFor(q).id}">練類似題 →</a>` : ''}${q.topic ? `<span class="tag">${q.topic}</span>` : ''}${q.note ? '<span class="tag warn">考選部更正</span>' : ''}${isDue(q.id) ? '<span class="tag">今日待複習</span>' : ''}</div>
     <div class="qbtns">
-      ${reveal ? `<button class="btn" data-redo="${q.id}">重新作答</button>` : `<button class="btn" data-link="${q.id}">複製題目連結</button>`}
+      ${reveal ? `<button class="btn" data-redo="${q.id}">重新作答</button>` : (q.gen ? `<button class="btn" data-more="${q.gen}">換一組數字</button>` : q.dv ? '<span></span>' : `<button class="btn" data-link="${q.id}">複製題目連結</button>`)}
       <button class="btn gold" data-expl="${q.id}" ${mock ? 'disabled title="模擬考交卷後才能看詳解"' : ''}>‹ 查看詳解</button></div>
   </article>`;
 }
@@ -437,6 +441,11 @@ function bindCards(root){
   });
   root.querySelectorAll('[data-expl]').forEach(b => b.onclick = () => { if(!b.disabled) openPanel(b.dataset.expl, true); });
   root.querySelectorAll('[data-redo]').forEach(b => b.onclick = () => { delete ctx.sess[b.dataset.redo]; delete answers[b.dataset.redo]; store.set('answers', answers); rerender(b.dataset.redo); updateStat(); });
+  root.querySelectorAll('[data-more]').forEach(b => b.onclick = () => {
+    const el = b.closest('.qcard'), old = el.id.slice(2), i = ctx.list.findIndex(x => x.id === old), nq = genQuestion(genById[b.dataset.more]);
+    if(i < 0 || !nq) return; nq.n = ctx.list[i].n; ctx.list[i] = nq;
+    const tmp = document.createElement('div'); tmp.innerHTML = cardHTML(nq, i); const n = tmp.firstElementChild; el.replaceWith(n); bindCards(n); updateStat();
+  });
   root.querySelectorAll('[data-guess]').forEach(b => b.onclick = () => {
     const id = b.dataset.guess, q = byId[id]; ctx.guess[id] = !ctx.guess[id];
     const h = hist[id], last = h && h[h.length - 1], answered = ctx.mode === 'mock' && !ctx.submitted ? false : (ctx.fresh ? ctx.sess[id] : answers[id]);
@@ -555,7 +564,7 @@ function openPanel(id, fromClick){
     const m = seg.match(/^【(.+?)】(.*)$/);
     return m ? `<div class="sec"><h4>${SEC[m[1]] || m[1]}</h4><p>${m[2]}</p></div>` : `<div class="sec"><p>${seg}</p></div>`;
   }).join('');
-  const mine = answers[q.id];
+  const mine = (ctx.fresh && ctx.sess[q.id]) || answers[q.id];
   $('#pBody').innerHTML = `
     <p class="stem">${esc(q.stem)}</p>${q.fig ? `<div class="fig">${q.fig}</div>` : ''}${figImgs(q)}
     <div class="ans">標準答案 <b>${accText.length <= 2 ? accText : ''}</b>${accText.length > 2 ? `<span>${accText}</span>` : ''}
@@ -865,6 +874,266 @@ function planPage(){
   };
 }
 
+/* ---------- 計算題衍生題：參數化模板（數字隨機、答案與詳解即時算出）---------- */
+const R = {
+  int: (a, b) => a + Math.floor(Math.random() * (b - a + 1)),
+  pick: a => a[Math.floor(Math.random() * a.length)],
+  step: (a, b, s) => { const n = Math.round((b - a) / s); return +(a + s * Math.floor(Math.random() * (n + 1))).toFixed(4); },
+  sign: () => Math.random() < .5 ? -1 : 1
+};
+const r2 = x => Math.round(x * 100) / 100;
+const q4 = x => Math.round(x * 4) / 4;
+const fD = x => (x > 0 ? '+' : x < 0 ? '−' : '') + Math.abs(x).toFixed(2) + ' D';
+const fN = (x, d = 2) => { const p = 10 ** d, v = Math.round(x * p) / p; return (v < 0 ? '−' : '') + String(+Math.abs(v).toFixed(d)); };
+const fRx = (S, C, ax) => `${fD(S).replace(' D', '')}DS／${fD(C).replace(' D', '')}DC × ${String(ax).padStart(3, '0')}`;
+const sin2 = deg => Math.sin(deg * Math.PI / 180) ** 2;
+const GEN = [
+ { id:'prentice', n:'Prentice 稜鏡效應', l:['vo:稜鏡','gob:稜鏡與移心','op:稜鏡與眼鏡','rfb:處方與稜鏡'], f:'prentice', make(){
+   const F = R.sign() * R.step(1, 10, .25), c = R.int(2, 10), dir = R.pick(['上方','下方','鼻側','顳側']), eye = R.pick(['右眼','左眼']);
+   const P = c / 10 * Math.abs(F);
+   const toward = { '上方':'下', '下方':'上', '鼻側':'外', '顳側':'內' }[dir], away = { '上方':'上', '下方':'下', '鼻側':'內', '顳側':'外' }[dir];
+   const b = F > 0 ? toward : away, nb = F > 0 ? away : toward;
+   const lab = x => ({ '上':'BU（基底朝上）', '下':'BD（基底朝下）', '內':'BI（基底朝內）', '外':'BO（基底朝外）' }[x]);
+   return { stem:`${eye}鏡片 ${fD(F)}，視線通過光學中心${dir} ${c} mm 處，產生的稜鏡效應為何？`,
+     opts:[`${fN(P)}Δ ${lab(b)}`, `${fN(P)}Δ ${lab(nb)}`, `${fN(P * 10)}Δ ${lab(b)}`, `${fN(P * 10)}Δ ${lab(nb)}`],
+     why:['正確。', '基底方向弄反。', '距離沒換成公分。', '單位與方向都錯。'], trap:[null, 'dir', 'unit', 'unit'],
+     k:'Prentice 法則 P = c × F（c 以公分計）；正鏡基底朝光心，負鏡基底背離光心。',
+     s:[`c = ${c} mm = ${c / 10} cm。`, `P = ${c / 10} × ${Math.abs(F).toFixed(2)} = ${fN(P)}Δ。`, `${F > 0 ? '正' : '負'}鏡，視線在光心${dir} → 基底朝${b === '上' ? '上' : b === '下' ? '下' : b === '內' ? '內（鼻側）' : '外（顳側）'}。`] };
+ }},
+ { id:'vertex', n:'頂點距離換算（眼鏡 → 隱形眼鏡）', l:['vo:頂點距離','op:頂點距離','gob:厚鏡片與頂點距離','cl:鏡片光學換算','clb:鏡片光學換算'], f:'vertex', make(){
+   const F = R.sign() * R.step(5, 14, .25), d = R.pick([10, 12, 13, 14, 15]);
+   const ok = F / (1 - d / 1000 * F), bad = F / (1 + d / 1000 * F);
+   return { stem:`眼鏡處方 ${fD(F)}，頂點距離 ${d} mm。改配隱形眼鏡時，角膜面的屈光度約為多少？`,
+     opts:[fD(q4(ok)), fD(q4(bad)), fD(F), fD(q4(F / (1 - d / 100 * F)))],
+     why:['正確。', '換算方向弄反（用了 1 + dF）。', '沒有作頂點換算。', '頂點距離沒換成公尺（用了公分）。'], trap:[null, 'dir', 'step', 'unit'],
+     k:'頂點換算 Fc = F / (1 − dF)，d 為鏡片往眼睛移動的距離（公尺）。',
+     s:[`d = ${d} mm = ${d / 1000} m。`, `Fc = ${fN(F)} / (1 − ${d / 1000} × (${fN(F)})) = ${fN(ok)} D。`, `取最接近的 0.25 D：${fD(q4(ok))}。${F < 0 ? '近視換到角膜面度數變少。' : '遠視換到角膜面度數變多。'}`] };
+ }},
+ { id:'oblique', n:'斜向子午線度數', l:['vo:散光','gob:柱面與散光鏡片'], f:'oblique', make(){
+   const S = R.sign() * R.step(.5, 5, .25), C = R.sign() * R.step(1, 4, .5), ax = R.pick([30, 60, 120, 150]), m = R.pick([90, 180]);
+   const th = Math.abs(((m - ax) % 180 + 180) % 180), th2 = Math.min(th, 180 - th);
+   const v = S + C * sin2(th2), w = S + C * (1 - sin2(th2));
+   return { stem:`鏡片處方 ${fRx(S, C, ax)}，在 ${m} 度子午線上的屈光度為何？`,
+     opts:[fD(r2(v)), fD(r2(w)), fD(S), fD(S + C)],
+     why:['正確。', '把 sin² 與 cos² 用反。', '只取球面，漏了柱面在該方向的分量。', '把整個柱面都加進去。'], trap:[null, 'axis', 'step', 'axis'],
+     k:'斜向子午線度數 F_θ = S + C·sin²θ，θ 為該子午線與柱軸的夾角。',
+     s:[`柱軸 ${ax}°，子午線 ${m}° → θ = ${th2}°，sin²θ = ${r2(sin2(th2))}。`, `F = ${fN(S)} + (${fN(C)}) × ${r2(sin2(th2))} = ${fN(v)} D。`] };
+ }},
+ { id:'tear', n:'RGP 淚液鏡與鏡片度數', l:['cl:硬式鏡片驗配','clb:硬式鏡片驗配','cl:鏡片光學換算','clb:鏡片光學換算'], f:'tear', make(){
+   const Rx = -R.step(1, 4, .25), K = R.step(41, 45, .25), dBC = R.pick([-1, -.75, -.5, -.25, .25, .5]), BC = K + dBC;
+   const TL = dBC, CL = Rx - TL;
+   return { stem:`眼鏡處方 ${fD(Rx)}（不需頂點換算），平 K 為 ${K.toFixed(2)} D，選用基弧 ${BC.toFixed(2)} D 的球面 RGP，鏡片度數應為何？`,
+     opts:[fD(CL), fD(Rx + TL), fD(Rx), fD(Rx - 2 * TL)],
+     why:['正確。', '淚液鏡正負號用反。', '沒有扣除淚液鏡。', '淚液鏡重複計算。'], trap:[null, 'sign', 'step', 'over'],
+     k:'淚液鏡 = 基弧 − 平 K；CL 度數 = 處方 − 淚液鏡（陡加負、平加正）。',
+     s:[`淚液鏡 = ${BC.toFixed(2)} − ${K.toFixed(2)} = ${fN(TL)} D（${TL > 0 ? '基弧較陡，正淚液鏡' : '基弧較平，負淚液鏡'}）。`, `CL = ${fN(Rx)} − (${fN(TL)}) = ${fN(CL)} D。`] };
+ }},
+ { id:'bcchange', n:'RGP 更換基弧後的訂片度數', l:['cl:硬式鏡片驗配','clb:硬式鏡片驗配'], f:'tear', make(){
+   const P = -R.step(2, 4, .25), r1 = R.pick([7.6, 7.65, 7.7, 7.75, 7.8, 7.85, 7.9]), dr = R.pick([-.1, -.05, .05, .1]), r2_ = +(r1 + dr).toFixed(2), OR = R.sign() * R.step(.25, 2, .25);
+   const dTL = -dr / .1 * .5, CL = P + OR - dTL;
+   return { stem:`RGP 試片基弧 ${r1.toFixed(2)} mm、度數 ${fD(P)}，戴鏡驗光 ${fD(OR)}（不需頂點換算）。若訂片基弧改為 ${r2_.toFixed(2)} mm，度數應為何？`,
+     opts:[fD(CL), fD(P + OR + dTL), fD(P + OR), fD(P - OR - dTL)],
+     why:['正確。', '基弧改變的補償方向弄反。', '沒有補償基弧改變造成的淚液鏡變化。', '戴鏡驗光的度數加減弄反。'], trap:[null, 'sign', 'step', 'sign'],
+     k:'角膜附近 0.1 mm ≈ 0.50 D；基弧改陡產生正淚液鏡，度數要多給負度數。',
+     s:[`試片 ＋ 戴鏡驗光 = ${fN(P)} + (${fN(OR)}) = ${fN(P + OR)} D。`, `基弧 ${r1.toFixed(2)} → ${r2_.toFixed(2)} mm，${dr < 0 ? '變陡' : '變平'} ${Math.abs(dr).toFixed(2)} mm → 淚液鏡 ${fN(dTL)} D。`, `訂片 = ${fN(P + OR)} − (${fN(dTL)}) = ${fN(CL)} D。`] };
+ }},
+ { id:'dec', n:'水平移心量', l:['gob:鏡框與配鏡測量','cl:鏡框與配鏡測量'], f:'dec', make(){
+   const A = R.int(48, 56), D = R.int(15, 20), PD = R.int(56, 68), x = A + D - PD;
+   if(x <= 0 || x % 2) return null;
+   return { stem:`鏡框 ${A}□${D}，配戴者瞳距 ${PD} mm，每個鏡片需要的水平移心量為何？`,
+     opts:[`${x / 2} mm 向內`, `${x / 2} mm 向外`, `${x} mm 向內`, `${x / 4} mm 向內`],
+     why:['正確。', '鏡框 PD 大於瞳距時應往鼻側（內）移。', '這是兩眼合計，未除以 2。', '多除了一次 2。'], trap:[null, 'dir', 'step', 'over'],
+     k:'每眼移心量 = (A + DBL − PD) / 2；鏡框 PD 大於瞳距時往內移。',
+     s:[`鏡框 PD = ${A} + ${D} = ${A + D} mm。`, `(${A + D} − ${PD}) / 2 = ${x / 2} mm，向內。`] };
+ }},
+ { id:'mbs', n:'最小鏡胚直徑', l:['gob:鏡框與配鏡測量','cl:鏡框與配鏡測量'], f:'mbs', make(){
+   const A = R.int(48, 56), D = R.int(15, 20), PD = R.int(56, 66), ED = A + R.int(3, 8), x = A + D - PD;
+   if(x <= 0 || x % 2) return null;
+   const ok = ED + x + 2;
+   return { stem:`鏡框 ${A}□${D}，有效直徑 ED ${ED} mm，配戴者瞳距 ${PD} mm，所需最小鏡胚直徑為何？`,
+     opts:[`${ok} mm`, `${ED + x / 2 + 2} mm`, `${ED + x} mm`, `${ED + 2} mm`],
+     why:['正確。', '移心量只加了一次（應乘 2）。', '漏加 2 mm 的磨邊預留。', '沒有計入移心。'], trap:[null, 'step', 'step', 'step'],
+     k:'MBS = ED + 2 × 每眼移心量 + 2 mm。',
+     s:[`每眼移心 = (${A} + ${D} − ${PD}) / 2 = ${x / 2} mm。`, `MBS = ${ED} + 2 × ${x / 2} + 2 = ${ok} mm。`] };
+ }},
+ { id:'jump', n:'雙光跳像量', l:['gob:多焦點鏡片','cl:多焦點鏡片'], f:'jump', make(){
+   const d = R.pick([22, 24, 25, 28, 38]), add = R.step(1, 3, .25), J = d / 2 / 10 * add;
+   return { stem:`使用直徑 ${d} mm 的圓形雙光子片，近用加入度 ${fD(add)}，產生的跳像量為何？`,
+     opts:[`${fN(J)}Δ BD`, `${fN(J)}Δ BU`, `${fN(d / 10 * add)}Δ BD`, `${fN(d / 2 * add)}Δ BD`],
+     why:['正確。', '正子片在子片頂部為基底朝下。', '用了整個直徑，應為子片頂到光心的距離（半徑）。', '距離沒換成公分。'], trap:[null, 'dir', 'over', 'unit'],
+     k:'跳像量 = 子片頂到子片光心的距離（cm）× ADD；圓形子片光心在中心。',
+     s:[`光心距子片頂 = ${d / 2} mm = ${d / 20} cm。`, `${d / 20} × ${add.toFixed(2)} = ${fN(J)}Δ，正子片在頂部 → BD。`] };
+ }},
+ { id:'vimb', n:'閱讀時垂直稜鏡不平衡', l:['gob:多焦點鏡片','cl:多焦點鏡片','vo:稜鏡'], f:'vimb', make(){
+   const a = R.sign() * R.step(.5, 6, .25), b = R.sign() * R.step(.5, 6, .25), c = R.int(6, 12);
+   if(Math.abs(a - b) < 1.5 || a * b < 0) return null;
+   const P = Math.abs(a - b) * c / 10;
+   return { stem:`右眼 ${fD(a)}、左眼 ${fD(b)}（皆為球面），閱讀時視線在光學中心下方 ${c} mm，兩眼的垂直稜鏡不平衡量為何？`,
+     opts:[`${fN(P)}Δ`, `${fN((Math.abs(a) + Math.abs(b)) * c / 10)}Δ`, `${fN(Math.abs(a - b) * c)}Δ`, `${fN(P / 2)}Δ`],
+     why:['正確。', '同號度數產生同方向稜鏡，應相減。', '距離沒換成公分。', '不平衡量不需再除以 2。'], trap:[null, 'sign', 'unit', 'over'],
+     k:'各眼以垂直子午線度數 × 距離（cm）算稜鏡，同方向相減、反方向相加。',
+     s:[`右眼 ${c / 10} × ${Math.abs(a).toFixed(2)} = ${fN(Math.abs(a) * c / 10)}Δ；左眼 ${c / 10} × ${Math.abs(b).toFixed(2)} = ${fN(Math.abs(b) * c / 10)}Δ。`, `兩眼${a > 0 ? '皆為 BU' : '皆為 BD'}，不平衡 = ${fN(P)}Δ。`] };
+ }},
+ { id:'hof', n:'Hofstetter 調節幅度與加入度', l:['vo:調節老花景深','op:調節功能','rfb:調節與老花'], f:'hof', make(){
+   const age = R.pick([44, 46, 48, 50, 52, 54, 56]), d = R.pick([33, 40, 50]), amp = 15 - .25 * age, need = 100 / d;
+   const add = q4(Math.max(need - amp / 2, 0)), avg = 18.5 - .3 * age;
+   if(add <= 0) return null;
+   return { stem:`${age} 歲正視眼，工作距離 ${d} cm，依 Hofstetter 最小調節幅度並保留一半調節，試驗性加入度約為多少？`,
+     opts:[fD(add), fD(q4(Math.max(need - amp, 0.25))), fD(q4(Math.max(need - avg / 2, 0.25))), fD(q4(need))],
+     why:['正確。', '用完全部調節，沒有保留一半。', '用了平均值公式，臨床以最小值為準。', '沒有扣除自身調節。'], trap:[null, 'step', 'mix', 'step'],
+     k:'Hofstetter 最小調節幅度 = 15 − 0.25 × 年齡；ADD = 調節需求 − 調節幅度 / 2。',
+     s:[`調節幅度 = 15 − 0.25 × ${age} = ${fN(amp)} D。`, `調節需求 = 100 / ${d} = ${fN(need)} D。`, `ADD = ${fN(need)} − ${fN(amp / 2)} = ${fN(need - amp / 2)} → 約 ${fD(add)}。`] };
+ }},
+ { id:'accdem', n:'未矯正遠視的調節需求', l:['vo:調節老花景深','op:調節功能','rfb:調節與老花'], f:'accd', make(){
+   const H = R.step(1, 4, .5), d = R.pick([25, 33, 40, 50]), need = H + 100 / d;
+   return { stem:`未矯正的遠視 ${fD(H)}，注視眼前 ${d} cm 的目標時，需要的調節量為何？`,
+     opts:[fD(r2(need)), fD(r2(100 / d)), fD(r2(100 / d - H)), fD(H)],
+     why:['正確。', '漏了遠視本身就需要的調節。', '遠視應加上，不是扣除。', '只算了看遠的部分。'], trap:[null, 'step', 'sign', 'step'],
+     k:'未矯正遠視看近：調節需求 = 遠視量 ＋ 1 / 工作距離（m）。',
+     s:[`看遠就需 ${fN(H)} D。`, `看 ${d} cm 再加 100 / ${d} = ${fN(100 / d)} D，共 ${fN(need)} D。`] };
+ }},
+ { id:'aca', n:'計算型 AC/A', l:['op:聚散與眼位','rfb:雙眼視覺與眼位'], f:'aca', make(){
+   const PD = R.int(58, 68), far = R.pick([0, -2, 2, -4]), near = R.pick([-10, -8, -6, -4, 2, 4, 6]), d = R.pick([40, 33]);
+   const A = 100 / d, v = PD / 10 + (near - far) / A, w = PD / 10 + (far - near) / A, x = (near - far) / A;
+   const ph = p => p === 0 ? '正位' : p > 0 ? `${p}Δ 內斜位` : `${-p}Δ 外斜位`;
+   if(Math.abs(v - w) < .3 || v <= 0) return null;
+   return { stem:`瞳距 ${PD} mm，遠距 ${ph(far)}、${d} cm 近距 ${ph(near)}，計算型 AC/A 為何？`,
+     opts:[`${fN(v, 1)}`, `${fN(w, 1)}`, `${fN(x, 1)}`, `${fN(PD + (near - far) / A, 1)}`],
+     why:['正確。', '近、遠眼位相減的順序或內外斜正負號弄反。', '漏加瞳距。', '瞳距沒換成公分。'], trap:[null, 'sign', 'step', 'unit'],
+     k:'計算型 AC/A = PD（cm）+ (近眼位 − 遠眼位) / 調節需求；內斜為正、外斜為負。',
+     s:[`PD = ${PD / 10} cm，調節需求 = ${fN(A)} D。`, `(${fN(near)} − (${fN(far)})) / ${fN(A)} = ${fN((near - far) / A)}。`, `AC/A = ${PD / 10} + (${fN((near - far) / A)}) = ${fN(v, 1)}。`] };
+ }},
+ { id:'sheard', n:'Sheard 準則稜鏡處方', l:['op:聚散與眼位','rfb:雙眼視覺與眼位'], f:'sheard', make(){
+   const X = R.pick([6, 9, 12, 15]), Rr = R.pick([3, 6, 9]), P = 2 / 3 * X - 1 / 3 * Rr;
+   if(P <= 0) return null;
+   return { stem:`近距 ${X}Δ 外斜位，基底朝外（BO）融像的模糊點為 ${Rr}Δ。依 Sheard 準則，需要的稜鏡為何？`,
+     opts:[`${fN(P)}Δ BI`, `${fN(P)}Δ BO`, `${fN(2 / 3 * X)}Δ BI`, `${fN(X / 2)}Δ BI`],
+     why:['正確。', '外斜位用基底朝內的稜鏡。', '沒有扣除 1/3 的融像儲備。', '公式記錯，不是取斜位的一半。'], trap:[null, 'dir', 'step', 'mix'],
+     k:'Sheard：P = (2/3) × 斜位 − (1/3) × 補償融像儲備；外斜看 BO 融像，處方為 BI。',
+     s:[`(2/3) × ${X} = ${fN(2 / 3 * X)}；(1/3) × ${Rr} = ${fN(Rr / 3)}。`, `P = ${fN(P)}Δ，外斜位 → BI。`] };
+ }},
+ { id:'percival', n:'Percival 準則稜鏡處方', l:['op:聚散與眼位','rfb:雙眼視覺與眼位'], f:'percival', make(){
+   const bi = R.int(6, 24), bo = R.int(6, 24), G = Math.max(bi, bo), L = Math.min(bi, bo), P = (G - 2 * L) / 3;
+   if(P <= 0 || bi === bo) return null;
+   const b = bi > bo ? 'BI' : 'BO', nb = b === 'BI' ? 'BO' : 'BI';
+   return { stem:`近距融像範圍：基底朝內（BI）${bi}Δ、基底朝外（BO）${bo}Δ。依 Percival 準則，需要的稜鏡為何？`,
+     opts:[`${fN(P)}Δ ${b}`, `${fN(P)}Δ ${nb}`, `${fN((G - L) / 3)}Δ ${b}`, `${fN((G - 2 * L) / 2)}Δ ${b}`],
+     why:['正確。', '基底方向應朝融像範圍較大的一側。', '漏了 L 前的係數 2。', '分母應為 3。'], trap:[null, 'dir', 'step', 'mix'],
+     k:'Percival：P = (G − 2L) / 3，G 為較大側、L 為較小側；結果 ≤ 0 不需稜鏡。',
+     s:[`G = ${G}（${b}）、L = ${L}。`, `P = (${G} − ${2 * L}) / 3 = ${fN(P)}Δ ${b}。`] };
+ }},
+ { id:'kest', n:'Kestenbaum 加入度', l:['lv:光學輔具','lv:放大原理'], f:'kest', make(){
+   const den = R.pick([24, 30, 36, 48, 60, 90, 120]), v = den / 6;
+   return { stem:`低視力患者遠距視力 6/${den}，依 Kestenbaum 法則，閱讀 1M 字體的預估加入度為何？`,
+     opts:[fD(v), fD(r2(6 / den)), fD(v / 2), fD(v * 4)],
+     why:['正確。', '分數用反。', '多除了 2。', '把放大倍率公式 F = 4M 混進來。'], trap:[null, 'mix', 'over', 'mix'],
+     k:'Kestenbaum：預估加入度 = 遠視力分數的倒數。',
+     s:[`6/${den} 的倒數 = ${den} / 6 = ${fN(v)}。`, `預估加入度 ${fD(v)}。`] };
+ }},
+ { id:'mag', n:'放大鏡等效放大率', l:['lv:放大原理','lv:光學輔具'], f:'mag', make(){
+   const F = R.pick([8, 10, 12, 16, 20, 24, 28, 32, 40]);
+   return { stem:`一個 ${fD(F)} 的放大鏡，以 25 cm 為參考距離的等效放大率為何？`,
+     opts:[`${fN(F / 4)}×`, `${fN(F / 4 + 1)}×`, `${fN(F / 2.5)}×`, `${fN(F / 10)}×`],
+     why:['正確（M = F / 4）。', '另一種定義（眼貼放大鏡、像在明視距離）；國考常用 F / 4。', '把 40 cm 當參考距離。', '把 F 直接除以 10。'], trap:[null, 'mix', 'mix', 'unit'],
+     k:'等效放大率 M = F / 4（以 25 cm 明視距離為基準）。',
+     s:[`M = ${F} / 4 = ${fN(F / 4)}×。`] };
+ }},
+ { id:'thin', n:'薄透鏡成像位置', l:['vo:薄透鏡成像','gob:球面鏡片','gob:光學基礎'], f:'thin', make(){
+   const F = R.pick([2, 4, 5, 8, 10, 20]), d = R.pick([10, 20, 25, 40, 50, 100]), L = -100 / d, Lp = L + F;
+   if(Math.abs(Lp) < .5 || Math.abs(F - 100 / d) < .5) return null;
+   const img = 100 / Lp, alt = 100 / (F - L);
+   return { stem:`物體位於 ${fD(F)} 薄透鏡前方 ${d} cm，像的位置在哪裡？`,
+     opts:[`${img > 0 ? '透鏡後方' : '透鏡前方'} ${fN(Math.abs(img), 1)} cm`, `${img > 0 ? '透鏡前方' : '透鏡後方'} ${fN(Math.abs(img), 1)} cm`, `透鏡後方 ${fN(Math.abs(alt), 1)} cm`, `透鏡後方 ${fN(100 / F, 1)} cm`],
+     why:['正確。', '像的位置正負判斷相反。', '物距聚散度的正負號用反。', '那是焦距，不是像距。'], trap:[null, 'dir', 'sign', 'mix'],
+     k:'L′ = L + F，L = n / l（物在透鏡前，l 為負）。',
+     s:[`L = 100 / (−${d}) = ${fN(L)} D。`, `L′ = ${fN(L)} + ${F} = ${fN(Lp)} D。`, `l′ = 100 / ${fN(Lp)} = ${fN(img, 1)} cm（${img > 0 ? '實像，在透鏡後方' : '虛像，在透鏡前方'}）。`] };
+ }},
+ { id:'surf', n:'折射面屈光力', l:['vo:聚散度與折射面','gob:球面鏡片'], f:'surf', make(){
+   const n = R.pick([1.5, 1.523, 1.6, 1.7]), r = R.pick([5, 8, 10, 12.5, 20]) * R.sign(), F = (n - 1) / (r / 100);
+   return { stem:`空氣中，折射率 ${n} 的鏡片前表面曲率半徑 ${fN(r)} cm（中心在${r > 0 ? '右' : '左'}側），該表面屈光力為何？`,
+     opts:[fD(r2(F)), fD(r2(-F)), fD(r2(n / (r / 100))), fD(r2((n - 1) / r))],
+     why:['正確。', '曲率中心位置對應的正負號弄反。', '應用 (n′ − n)，不是 n′。', '半徑沒換成公尺。'], trap:[null, 'sign', 'mix', 'unit'],
+     k:'折射面屈光力 F = (n′ − n) / r（r 以公尺計，中心在右為正）。',
+     s:[`r = ${fN(r / 100, 3)} m。`, `F = (${n} − 1) / ${fN(r / 100, 3)} = ${fN(F)} D。`] };
+ }},
+ { id:'refl', n:'鏡片表面反射率', l:['gob:鏡片材質與鍍膜','cl:眼鏡鏡片材質'], f:'refl', make(){
+   const n = R.pick([1.5, 1.523, 1.586, 1.6, 1.67, 1.74, 1.8]), Rf = ((n - 1) / (n + 1)) ** 2 * 100;
+   return { stem:`未鍍膜、折射率 ${n} 的鏡片，單一表面的反射率約為多少？`,
+     opts:[`${fN(Rf, 1)}%`, `${fN((n - 1) / (n + 1) * 100, 1)}%`, `${fN(Rf * 2, 1)}%`, `${fN(100 - Rf, 1)}%`],
+     why:['正確。', '公式需要平方。', '那是兩個表面合計的近似值。', '那是單面穿透率。'], trap:[null, 'step', 'mix', 'mix'],
+     k:'菲涅耳反射 R = ((n − 1) / (n + 1))²。',
+     s:[`(${n} − 1) / (${n} + 1) = ${fN((n - 1) / (n + 1), 4)}。`, `平方後 ≈ ${fN(Rf, 2)}%。`] };
+ }},
+ { id:'vogel', n:'Vogel 基弧', l:['gob:像差與鏡片設計','cl:眼鏡鏡片材質'], f:'vogel', make(){
+   const plus = Math.random() < .5, S = plus ? R.step(1, 6, .5) : -R.step(1, 6, .5), C = -R.step(.5, 2, .5), SE = S + C / 2;
+   const ok = plus ? SE + 6 : SE / 2 + 6, other = plus ? SE / 2 + 6 : SE + 6;
+   if(Math.abs(ok - other) < .5) return null;
+   return { stem:`依 Vogel 公式，處方 ${fRx(S, C, 180)} 的鏡片，建議的基弧（前表面屈光力）約為多少？`,
+     opts:[fD(r2(ok)), fD(r2(other)), fD(r2(plus ? S + 6 : S / 2 + 6)), fD(r2(ok + (plus ? -1 : 1) * 2))],
+     why:['正確。', `${plus ? '正鏡' : '負鏡'}用錯公式。`, '應以等效球面代入。', '常數記錯。'], trap:[null, 'mix', 'step', 'mix'],
+     k:'Vogel：正鏡 基弧 ≈ SE + 6；負鏡 基弧 ≈ SE / 2 + 6。',
+     s:[`SE = ${fN(S)} + (${fN(C)}) / 2 = ${fN(SE)} D。`, `${plus ? '正鏡' : '負鏡'}：${plus ? `${fN(SE)} + 6` : `${fN(SE)} / 2 + 6`} = ${fN(ok)} D。`] };
+ }}
+];
+const genById = Object.fromEntries(GEN.map(g => [g.id, g]));
+let genSeq = 0;
+function genQuestion(t){
+  for(let tries = 0; tries < 40; tries++){
+    const r = t.make(); if(!r) continue;
+    if(new Set(r.opts).size < 4) continue;
+    const order = shuffle([0, 1, 2, 3]), L = 'ABCD';
+    const pos = order.indexOf(0);
+    const opts = order.map(i => r.opts[i]);
+    const tr = {}; order.forEach((i, k) => { if(r.trap[i]) tr[L[k]] = r.trap[i]; });
+    const id = `gen-${t.id}-${++genSeq}`;
+    const q = { id, gen: t.id, s: t.l[0].split(':')[0], y: `衍生題・${t.n}`, n: genSeq, stem: r.stem, opts, ans: L[pos], acc: [L[pos]], topic: t.l[0].split(':')[1], tr, k: 'c',
+      expl: `【觀念】${r.k}<br>【解法】${r.s.map((x, i) => `${i + 1}. ${x}`).join('<br/>')}<br>【選項】${order.map((i, k) => `(${L[k]}) ${opts[k]} ${i === 0 ? '✓' : '✗'} ${r.why[i]}`).join('<br/>')}` };
+    byId[id] = q; return q;
+  }
+  return null;
+}
+
+const DV = (window.EXAM_DERIVED || []).filter(q => q.ok);
+DV.forEach(q => { byId[q.id] = q; });
+const drillFor = q => GEN.find(g => g.l.includes(q.s + ':' + q.topic));
+function drillPage(tid){
+  const st = store.get('genStats', {});
+  const sel = new Set(tid && genById[tid] ? [tid] : []);
+  const subjName = l => { const [s, t] = l.split(':'); return subjOf[s] ? `${subjOf[s].name}・${t}` : l; };
+  const render = () => {
+    $('#view').innerHTML = `
+      <div class="crumb"><a href="#list">首頁</a> › 衍生題練習</div>
+      <h1 class="title">計算題衍生練習</h1>
+      <p class="lead">依國考常見的計算題型做成模板，每次數字都不同，答案與詳解即時算出；錯誤選項是依常見錯誤（單位沒換、方向弄反、漏步驟）設計的。衍生題不會記進正式的作答紀錄與複習清單。</p>
+      <div class="panel-box">
+        <div class="label" style="margin-top:0">題型（可複選，不選＝全部混合）</div>
+        <div class="fgrid" style="margin:0;grid-template-columns:repeat(auto-fill,minmax(250px,1fr))">${GEN.map(g => { const r = st[g.id]; return `<button class="fcard ${sel.has(g.id) ? 'hit' : ''}" data-t="${g.id}" style="text-align:left;padding:12px 14px">
+          <h3 style="font-size:15px;margin:0">${g.n}</h3><p style="margin:2px 0 0">${g.l.slice(0, 2).map(subjName).join('、')}</p>
+          <p style="margin:4px 0 0">${r ? `練過 ${r.n} 題・答對 <b class="c${lvOf(Math.round(r.ok / r.n * 100))}">${Math.round(r.ok / r.n * 100)}%</b>` : '還沒練過'}</p></button>`; }).join('')}</div>
+        <div class="row" style="background:none;border:0;padding:16px 0 0">
+          <span class="count" style="flex:1">${sel.size ? `已選 ${sel.size} 種題型` : '全部 ' + GEN.length + ' 種題型混合'}</span>
+          <select id="dn" aria-label="題數"><option>10</option><option selected>20</option><option>30</option></select>
+          <button class="btn gold" id="goD">產生題目 →</button></div>
+      </div>
+      <div class="sec-head" style="margin-top:30px"><h2>觀念衍生題</h2><span class="count">${DV.length ? `已審核 ${DV.length} 題` : '審核中'}</span></div>
+      <p class="sec-desc">依國考常考觀念另外撰寫的同類題，經教師審核後才會出現在這裡；同樣不記入正式作答紀錄。</p>
+      ${DV.length ? `<div class="panel-box"><div class="pick">${SUBJ.filter(x => DV.some(q => q.s === x.key)).map(x => `<button data-dv="${x.key}">${x.name}<small>${DV.filter(q => q.s === x.key).length}</small></button>`).join('')}<button data-dv="all">全部混合<small>${DV.length}</small></button></div></div>`
+        : '<div class="panel-box"><p class="count" style="margin:0">第一批觀念衍生題正在審核，通過後就會開放練習。</p></div>'}`;
+    $$('[data-dv]').forEach(b => b.onclick = () => {
+      const k = b.dataset.dv, list = shuffle(DV.filter(q => k === 'all' || q.s === k)).map((q, i) => (q.n = i + 1, q));
+      examPage({ list, fresh: true, title: `觀念衍生題：${k === 'all' ? '全部科目' : subjOf[k].name}（${list.length} 題）`, backHref: '#drill' }); window.scrollTo(0, 0);
+    });
+    $$('[data-t]').forEach(b => b.onclick = () => { const t = b.dataset.t; sel.has(t) ? sel.delete(t) : sel.add(t); render(); });
+    $('#goD').onclick = () => {
+      const ts = sel.size ? GEN.filter(g => sel.has(g.id)) : GEN, n = +$('#dn').value;
+      const list = []; for(let i = 0; i < n; i++){ const q = genQuestion(ts[i % ts.length]); if(q){ q.n = list.length + 1; list.push(q); } }
+      examPage({ list: shuffle(list).map((q, i) => (q.n = i + 1, q)), fresh: true, title: `衍生練習：${sel.size === 1 ? genById[[...sel][0]].n : sel.size ? sel.size + ' 種題型' : '全部題型'}（${list.length} 題）`, backHref: '#drill' });
+      window.scrollTo(0, 0);
+    };
+  };
+  render();
+}
+
 /* ---------- 公式速查 ---------- */
 function formulaPage(fid){
   const groups = [...new Set(FORMULAS.map(f => f.g))];
@@ -875,7 +1144,7 @@ function formulaPage(fid){
     <p class="lead">國考計算題常用的公式，依主題整理；每張卡片下方可以直接跳到相關主題練習。詳解裡出現的主題也會連到這裡。</p>
     <div class="pick" style="margin-bottom:8px">${groups.map(g => `<button data-g="${g}">${g}</button>`).join('')}</div>
     ${groups.map(g => `<div class="sec-head" style="margin-top:22px" id="fg-${groups.indexOf(g)}"><h2>${g}</h2><span class="count">${FORMULAS.filter(f => f.g === g).length} 則</span></div>
-      <div class="fgrid">${FORMULAS.filter(f => f.g === g).map(f => `<article class="fcard ${f.id === fid ? 'hit' : ''}" id="formula-card-${f.id}"><h3>${f.n}</h3><div class="f">${f.f}</div><p>${f.v}</p><p class="ex">例：${f.ex}</p><div class="links">${f.l.map(tl).join('')}</div></article>`).join('')}</div>`).join('')}`;
+      <div class="fgrid">${FORMULAS.filter(f => f.g === g).map(f => `<article class="fcard ${f.id === fid ? 'hit' : ''}" id="formula-card-${f.id}"><h3>${f.n}</h3><div class="f">${f.f}</div><p>${f.v}</p><p class="ex">例：${f.ex}</p><div class="links">${f.l.map(tl).join('')}${GEN.filter(g => g.f === f.id).map(g => `<a class="btn" style="padding:2px 10px;font-size:12px" href="#drill-${g.id}">衍生練習：${g.n}</a>`).join('')}</div></article>`).join('')}</div>`).join('')}`;
   $$('[data-g]').forEach(b => b.onclick = () => document.getElementById('fg-' + groups.indexOf(b.dataset.g)).scrollIntoView({ behavior: 'smooth' }));
   $$('[data-pt]').forEach(b => b.onclick = () => { const [s, t] = b.dataset.pt.split(':'); pickState = { s, topics: new Set([t]), years: new Set() }; location.hash = '#topic-' + s; });
   const el = fid && document.getElementById('formula-card-' + fid);
@@ -893,6 +1162,7 @@ function parseHash(){
   m = h.match(/^analysis(?:-([a-z]+))?$/); if(m) return { page: 'analysis', s: m[1] };
   m = h.match(/^review(?:-([a-z]+))?$/); if(m) return { page: 'review', s: m[1] };
   if(h === 'plan') return { page: 'plan' };
+  m = h.match(/^drill(?:-([a-z]+))?$/); if(m) return { page: 'drill', t: m[1] };
   m = h.match(/^formula(?:-([a-z]+))?$/); if(m) return { page: 'formula', f: m[1] };
   return { page: 'list' };
 }
@@ -911,6 +1181,7 @@ function route(){
   else if(r.page === 'analysis'){ analysisPage(r.s); window.scrollTo(0,0); }
   else if(r.page === 'review'){ reviewPage(r.s); window.scrollTo(0,0); }
   else if(r.page === 'plan'){ planPage(); window.scrollTo(0,0); }
+  else if(r.page === 'drill'){ drillPage(r.t); window.scrollTo(0,0); }
   else if(r.page === 'formula'){ formulaPage(r.f); }
   else { homePage(); window.scrollTo(0,0); }
 }
