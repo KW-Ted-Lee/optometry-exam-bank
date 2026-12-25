@@ -692,7 +692,7 @@ function analysisPage(sk){
   const m = me();
   const classBox = !C.classEndpoint ? '' : `<div class="panel-box" style="margin:14px 0"><div class="hd" style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline"><b>加入班級（${C.className}）</b><span class="count">${m ? `已加入 ${esc(m.cls)}・已同步 ${store.get('synced', 0)} 筆・待送 ${store.get('outbox', []).length} 筆` : '加入後，作答紀錄會傳給授課老師，用於全班學習分析'}</span></div>
     <div class="field"><select id="mCls" aria-label="班級" style="min-height:40px;font-size:14px"><option value="">選擇班級</option>${(C.classes || []).map(c => `<option ${m && m.cls === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
-    <input id="mSid" placeholder="學號" value="${m ? esc(m.sid) : ''}" aria-label="學號" style="min-height:40px;border-radius:8px;border:1px solid var(--line2);background:var(--card2);color:var(--ink);padding:0 10px;font:inherit;font-size:14px;width:130px">
+    <input id="mSid" placeholder="學號（校友填畢業學號）" value="${m ? esc(m.sid) : ''}" aria-label="學號" style="min-height:40px;border-radius:8px;border:1px solid var(--line2);background:var(--card2);color:var(--ink);padding:0 10px;font:inherit;font-size:14px;width:190px">
     <input id="mName" placeholder="姓名" value="${m ? esc(m.name) : ''}" aria-label="姓名" style="min-height:40px;border-radius:8px;border:1px solid var(--line2);background:var(--card2);color:var(--ink);padding:0 10px;font:inherit;font-size:14px;width:120px">
     <button class="btn gold" id="mSave">${m ? '更新' : '加入'}</button>${m ? '<button class="btn" id="mLeave">退出班級</button>' : ''}</div></div>`;
   const head = `<div class="crumb"><a href="#list">首頁</a> › 弱點分析</div>
