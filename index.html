@@ -18,7 +18,10 @@ window.CONFIG = {
   homeUrl: '',              // 實驗室首頁網址（留空則不顯示）
   mockMinutes: 60,          // 模擬考時間（分鐘）
   reviewDays: [1, 3, 7, 14, 30], // 間隔複習：連續答對後隔幾天再出現，全部答對即畢業
-  sprintReserveDays: 14,    // 考前衝刺：最後幾天留給模擬考與複習，不再排新題
+  sprintReserveDays: 14,
+  classEndpoint: 'https://script.google.com/macros/s/AKfycbwFL9Px95Uvsb4cwgy5p-pVdwZyjQYJkhy0UENCAkoE8z8PfzesjngmpyrR7QhVmZE/exec',        // 班級看板 Apps Script 網頁應用程式網址（…/exec）；留空則不顯示「加入班級」
+  className: '班級看板',
+  classes: ['視5-1', '視5-2', '視4-1', '視4-2', '視3-1', '視3-2', '視2-1', '視2-2', '在職三甲', '在職二甲', '在職一甲', '校友'], // 學生加入時可選的班級（順序即下拉選單順序）    // 考前衝刺：最後幾天留給模擬考與複習，不再排新題
   // 主題 → 實驗台對應頁面，鍵為「科目代碼:主題」（vo＝視覺光學、op＝視光學；留空則不顯示按鈕）
   topicLinks: {
     'vo:散光': '', 'vo:稜鏡': '', 'vo:薄透鏡成像': '',
@@ -308,7 +311,25 @@ const isCorrect = (q, c) => q.acc.includes(c);
 /* 作答歷程：每題保留最近 20 次 [選項, 對錯 1/0, 時間戳] */
 const hist = store.get('hist', {});
 (function migrate(){ let n = 0; for(const id in answers){ const q = byId[id]; if(q && !hist[id]){ hist[id] = [[answers[id], isCorrect(q, answers[id]) ? 1 : 0, 0]]; n++; } } if(n) store.set('hist', hist); })();
-function logAttempt(q, c, g){ const h = hist[q.id] || (hist[q.id] = []); h.push([c, isCorrect(q, c) ? 1 : 0, Date.now(), g ? 1 : 0]); if(h.length > 20) h.splice(0, h.length - 20); store.set('hist', hist); }
+function logAttempt(q, c, g){ const h = hist[q.id] || (hist[q.id] = []); h.push([c, isCorrect(q, c) ? 1 : 0, Date.now(), g ? 1 : 0]); queueUp(q, h[h.length - 1]); if(h.length > 20) h.splice(0, h.length - 20); store.set('hist', hist); }
+/* 班級同步：作答先排進 outbox，累積 10 筆或離開頁面時送到老師的 Apps Script */
+const me = () => store.get('me', null);
+function queueUp(q, a){
+  if(!C.classEndpoint || !me()) return;
+  const ob = store.get('outbox', []); ob.push([a[2], q.id, q.s, q.topic || '', q.k || 't', a[0], a[1], a[3] || 0]);
+  store.set('outbox', ob.slice(-3000)); if(ob.length >= 10) flush();
+}
+function flush(beacon){
+  const m = me(), ob = store.get('outbox', []);
+  if(!C.classEndpoint || !m || !ob.length) return;
+  const batch = ob.slice(0, 500), body = JSON.stringify({ cls: m.cls, sid: m.sid, name: m.name, rows: batch });
+  const done = () => { const now = store.get('outbox', []); store.set('outbox', now.slice(batch.length)); store.set('synced', store.get('synced', 0) + batch.length); };
+  if(beacon && navigator.sendBeacon){ if(navigator.sendBeacon(C.classEndpoint, new Blob([body], { type: 'text/plain' }))) done(); return; }
+  fetch(C.classEndpoint, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain' }, body }).then(done, () => {});
+}
+document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'hidden') flush(true); });
+setInterval(() => flush(), 60000);
+
 /* 間隔複習：srs[題號] = {b: 第幾階, d: 到期時間}；答錯或猜對回到第 0 階，到期後答對升一階，全部通過即畢業 */
 const DAY = 864e5, IV = C.reviewDays || [1, 3, 7, 14, 30];
 const dayStart = (t = Date.now()) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
@@ -668,15 +689,32 @@ function analysisPage(sk){
   const wrongTimes = q => (hist[q.id] || []).filter(a => !a[1]).length;
   const repeat = qs.filter(q => wrongTimes(q) >= 2).length;
   const tabs = `<div class="pick" style="margin:14px 0 4px">${SUBJ.map(x => `<button class="${x.key===sk?'on':''}" onclick="location.hash='#analysis-${x.key}'">${x.name}</button>`).join('')}</div>`;
+  const m = me();
+  const classBox = !C.classEndpoint ? '' : `<div class="panel-box" style="margin:14px 0"><div class="hd" style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline"><b>加入班級（${C.className}）</b><span class="count">${m ? `已加入 ${esc(m.cls)}・已同步 ${store.get('synced', 0)} 筆・待送 ${store.get('outbox', []).length} 筆` : '加入後，作答紀錄會傳給授課老師，用於全班學習分析'}</span></div>
+    <div class="field"><select id="mCls" aria-label="班級" style="min-height:40px;font-size:14px"><option value="">選擇班級</option>${(C.classes || []).map(c => `<option ${m && m.cls === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
+    <input id="mSid" placeholder="學號" value="${m ? esc(m.sid) : ''}" aria-label="學號" style="min-height:40px;border-radius:8px;border:1px solid var(--line2);background:var(--card2);color:var(--ink);padding:0 10px;font:inherit;font-size:14px;width:130px">
+    <input id="mName" placeholder="姓名" value="${m ? esc(m.name) : ''}" aria-label="姓名" style="min-height:40px;border-radius:8px;border:1px solid var(--line2);background:var(--card2);color:var(--ink);padding:0 10px;font:inherit;font-size:14px;width:120px">
+    <button class="btn gold" id="mSave">${m ? '更新' : '加入'}</button>${m ? '<button class="btn" id="mLeave">退出班級</button>' : ''}</div></div>`;
   const head = `<div class="crumb"><a href="#list">首頁</a> › 弱點分析</div>
     <h1 class="title">弱點分析</h1>
-    <p class="lead">依你在這台裝置的作答紀錄計算；每題以最近一次作答判斷會不會，錯過的次數與選項也會記下來，用來找出常掉的陷阱。</p>${tabs}`;
+    <p class="lead">依你在這台裝置的作答紀錄計算；每題以最近一次作答判斷會不會，錯過的次數與選項也會記下來，用來找出常掉的陷阱。</p>${classBox}${tabs}`;
+  const bindClass = () => {
+    const sv = $('#mSave'); if(!sv) return;
+    sv.onclick = () => {
+      const v = { cls: $('#mCls').value.trim(), sid: $('#mSid').value.trim(), name: $('#mName').value.trim() };
+      if(!v.cls || !v.sid || !v.name){ toast('請選擇班級，並填寫學號與姓名'); return; }
+      const first = !me(); store.set('me', v);
+      if(first){ const ob = []; for(const id in hist){ const q = byId[id]; if(!q || q.gen || q.dv) continue; hist[id].forEach(a => { if(a[2]) ob.push([a[2], id, q.s, q.topic || '', q.k || 't', a[0], a[1], a[3] || 0]); }); } store.set('outbox', ob.slice(-3000)); }
+      flush(); toast(first ? '已加入班級，過去的作答紀錄會一起送出' : '已更新班級資料'); setTimeout(() => analysisPage(sk), 600);
+    };
+    const lv_ = $('#mLeave'); if(lv_) lv_.onclick = () => { store.set('me', null); store.set('outbox', []); toast('已退出班級，之後的作答不再上傳'); analysisPage(sk); };
+  };
   if(done.length < 10){
     $('#view').innerHTML = head + `<div class="panel-box" style="margin-top:16px;text-align:center;padding:36px 20px">
       <p style="margin:0 0 6px;font-size:17px;font-weight:700">${sb.name}目前作答 ${done.length} 題，資料還不夠分析</p>
       <p class="count" style="margin:0 0 16px">至少作答 10 題後就會出現主題答對率與弱點建議。</p>
       <div class="btns" style="justify-content:center"><a class="btn gold" href="#topic-${sk}">去${sb.name}主題練習 →</a><a class="btn" href="#subj-${sk}">選一份考卷作答</a></div></div>`;
-    return;
+    bindClass(); return;
   }
   const topics = weakTopics(sk);
   const weak = topics.filter(t => t.n >= 5 && t.pct < 80).slice(0, 3);
@@ -716,6 +754,7 @@ function analysisPage(sk){
       ${most.length ? `<div class="tw"><table class="atable"><thead><tr><th>考試・題號</th><th>主題</th><th>答錯次數</th><th>你常選</th><th>目前</th><th></th></tr></thead><tbody>
       ${most.map(({q, w}) => `<tr><td>${shortTitle(q.y)} 第 ${q.n} 題</td><td>${q.topic || '—'}</td><td class="c0"><b>${w} 次</b></td><td class="count">${favWrong(q)}</td><td>${lastOf(q.id)[1] ? '<span class="state ok">已答對</span>' : '<span class="state ng">仍答錯</span>'}</td><td style="text-align:right"><a href="#exam-${q.y}-${q.n}">重做 →</a></td></tr>`).join('')}
       </tbody></table></div>` : '<p class="count" style="margin:0">目前沒有答錯的題目。</p>'}</div>`;
+  bindClass();
   const b = $('#weak20');
   if(b) b.onclick = () => {
     const pool = qs.filter(q => weakSet.has(q.topic));
